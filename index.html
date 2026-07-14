@@ -232,8 +232,14 @@
 <div id="signals" class="signals">
   <div class="empty">
     <div class="empty-icon">📡</div>
-    <div>Tap "Scan Now" to find signals</div>
+    <div id="emptyText">Tap "Scan Now" to find signals</div>
   </div>
+</div>
+
+<div id="errorBox" class="empty" style="display:none;color:#f6465d;">
+  <div class="empty-icon">⚠️</div>
+  <div id="errorText">Something went wrong</div>
+  <div style="font-size:11px;color:#8b98a9;margin-top:8px;">Check internet or try Auto mode</div>
 </div>
 
 <div id="toast" class="toast">
@@ -249,7 +255,7 @@
 </div>
 
 <script>
-const BASE_URL = "https://fapi.binance.com";
+const BASE_URL = "./api";
 const LOOKBACK_Y = 2;
 const TIMEFRAMES = ["1h", "4h"];
 const ALERT_THRESHOLD = 0.0;
@@ -272,7 +278,7 @@ const refreshIndicator = document.getElementById("refreshIndicator");
 const countdownEl = document.getElementById("countdown");
 
 async function api(url, params = {}) {
-  const u = new URL(url);
+  const u = new URL(url, window.location.origin);
   Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
   const res = await fetch(u.toString(), { signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -369,7 +375,8 @@ async function runScan() {
     }
   } catch (e) {
     console.error(e);
-    updateStatus("Error – check connection", "error");
+    showError(e.message || "Network error. Make sure server is running.");
+    updateStatus("Error", "error");
   } finally {
     isScanning = false;
     btnScan.disabled = false;
@@ -417,6 +424,16 @@ function updateStatus(text, state) {
 }
 
 let toastTimer;
+
+function showError(msg) {
+  const box = document.getElementById("errorBox");
+  const txt = document.getElementById("errorText");
+  const empty = document.querySelector(".empty:not(#errorBox .empty)");
+  txt.textContent = msg || "Something went wrong";
+  box.style.display = "block";
+  if (empty) empty.parentElement.style.display = "none";
+  updateStatus("Error", "error");
+}
 
 function showToast(title, sub) {
   const toast = document.getElementById("toast");
@@ -500,6 +517,11 @@ window.addEventListener("beforeinstallprompt", (e) => {
 if ("serviceWorker" in navigator) {
   // PWA-ready structure; no SW registration needed for basic use
 }
+
+window.onerror = function(msg, url, line) {
+  showError("JS Error: " + msg + " (line " + line + ")");
+  return true;
+};
 </script>
 </body>
 </html>
