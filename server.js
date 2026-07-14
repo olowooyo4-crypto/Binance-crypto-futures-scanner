@@ -2,20 +2,11 @@ const express = require("express");
 const http = require("http");
 const https = require("https");
 const path = require("path");
-const fs = require("fs");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(express.static("."));
-
-app.use((req, res, next) => {
-  if (req.path.startsWith("/api/")) {
-    return next();
-  }
-  res.setHeader("Cache-Control", "no-cache");
-  next();
-});
+app.use(express.static(path.join(__dirname)));
 
 app.get("/api/fapi/v1/exchangeInfo", async (req, res) => {
   await proxyToBinance("https://fapi.binance.com/fapi/v1/exchangeInfo", req, res);
@@ -29,17 +20,13 @@ app.get("/api/fapi/v1/klines", async (req, res) => {
 async function proxyToBinance(targetUrl, req, res) {
   try {
     const u = new URL(targetUrl);
+    const mod = u.protocol === "https:" ? https : http;
     const options = {
       hostname: u.hostname,
       path: u.pathname + u.search,
       method: "GET",
-      headers: {
-        Accept: "application/json",
-      },
+      headers: { Accept: "application/json" },
     };
-
-    const mod = u.protocol === "https:" ? https : http;
-
     await new Promise((resolve, reject) => {
       const proxyReq = mod.request(options, (proxyRes) => {
         res.writeHead(proxyRes.statusCode, {
@@ -54,9 +41,7 @@ async function proxyToBinance(targetUrl, req, res) {
     });
   } catch (err) {
     console.error("Proxy error:", err.message);
-    if (!res.headersSent) {
-      res.status(502).json({ error: "Binance proxy failed" });
-    }
+    if (!res.headersSent) res.status(502).json({ error: "Binance proxy failed" });
   }
 }
 
@@ -67,6 +52,4 @@ app.use((req, res) => {
   res.status(404).send("Not found");
 });
 
-app.listen(PORT, () => {
-  console.log(`Scanner server running on http://localhost:${PORT}`);
-});
+app.listen(PORT, () => console.log(`Scanner running on port ${PORT}`));
