@@ -1,42 +1,30 @@
 # Futures Signal Scanner
 
-Mobile-ready crypto futures scanner for Binance USDT-margined perpetual contracts.
+One file. No server. No installation. Just open on your phone.
+
+## How to use
+
+1. Open `index.html` in Chrome on your Android phone
+2. Tap **Start Scanner**
+3. Wait a few minutes for candles to close
+4. Signals appear automatically when 1H and 4H move in the same direction
 
 ## How it works
 
-- Scans all active Binance USDT futures pairs
-- Uses your Pine Script logic: `y=2` bars on **1H** and **4H** timeframes
-- Fires signal only when **both** timeframes move in the **same direction**
-- No delay — uses latest closed bar data
+- Uses Binance WebSocket (no CORS, no server needed)
+- Scans ~120 popular USDT futures pairs
+- Signals fire only when **both 1H and 4H** move together
+- y=2 bars lookback (your exact setting)
 
-## Files
+## Add to home screen
 
-- `index.html` — Mobile-friendly web app
-- `server.js` — Node.js proxy server (bypasses browser CORS)
-- `package.json` — Dependencies
+1. Open `index.html` in Chrome
+2. Tap the 3-dot menu
+3. Tap **"Add to Home screen"**
+4. Now it works like an app
 
-## Quick start (no Python needed)
+## Notes
 
-### Option 1: Free hosting (recommended for phone)
-
-1. Create a free account on [Railway.app](https://railway.app) or [Render.com](https://render.com)
-2. Create a new project and connect your GitHub repo (or upload these files)
-3. Deploy — you'll get a public URL
-4. Open that URL on your phone's Chrome browser
-5. Tap **Scan Now**
-
-### Option 2: Run on your PC/laptop
-
-```bash
-npm install
-npm start
-# Open http://localhost:3000 on your phone (same WiFi)
-```
-
-## Why a server is needed
-
-Browsers block direct requests from a webpage to Binance (CORS policy). The Node.js server acts as a proxy, fetching data from Binance and serving it to the app without CORS errors.
-
-## Auto-refresh
-
-Tap **Auto: ON** to scan automatically every 60 seconds.
+- First signals appear after 2 candles close (1-2 hours for 1H, 4-8 hours for 4H)
+- Keep the page open for auto-refresh
+- Tap **Auto: ON** to scan every 60 seconds

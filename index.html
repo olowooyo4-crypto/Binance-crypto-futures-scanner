@@ -33,6 +33,7 @@
   .header .status.ready { color: #0ecb81; }
   .header .status.scanning { color: #f0b90b; }
   .header .status.error { color: #f6465d; }
+  .header .status.connecting { color: #f0b90b; }
 
   .controls {
     display: flex;
@@ -194,6 +195,13 @@
     color: #8b98a9;
     padding: 8px;
   }
+
+  .error-box {
+    text-align: center;
+    padding: 20px;
+    color: #f6465d;
+    display: none;
+  }
 </style>
 </head>
 <body>
@@ -204,7 +212,7 @@
 </div>
 
 <div class="controls">
-  <button id="btnScan" class="btn btn-scan">▶ Scan Now</button>
+  <button id="btnScan" class="btn btn-scan">▶ Start Scanner</button>
   <button id="btnAuto" class="btn btn-scan" style="background:#2d3a4f;color:#e1e8f0;">🔄 Auto: OFF</button>
 </div>
 
@@ -232,14 +240,14 @@
 <div id="signals" class="signals">
   <div class="empty">
     <div class="empty-icon">📡</div>
-    <div id="emptyText">Tap "Scan Now" to find signals</div>
+    <div id="emptyText">Tap "Start Scanner" to begin</div>
   </div>
 </div>
 
-<div id="errorBox" class="empty" style="display:none;color:#f6465d;">
+<div id="errorBox" class="error-box">
   <div class="empty-icon">⚠️</div>
-  <div id="errorText">Something went wrong</div>
-  <div style="font-size:11px;color:#8b98a9;margin-top:8px;">Check internet or try Auto mode</div>
+  <div id="errorText">Connection failed</div>
+  <div style="font-size:11px;color:#8b98a9;margin-top:8px;">Check internet and try again</div>
 </div>
 
 <div id="toast" class="toast">
@@ -255,7 +263,19 @@
 </div>
 
 <script>
-const BASE_URL = "";
+const SYMBOLS = [
+  "BTCUSDT","ETHUSDT","BNBUSDT","XRPUSDT","ADAUSDT","DOGEUSDT","SOLUSDT","DOTUSDT","MATICUSDT","SHIBUSDT",
+  "AVAXUSDT","LINKUSDT","UNIUSDT","ATOMUSDT","LTCUSDT","BCHUSDT","ALGOUSDT","VETUSDT","FILUSDT","XLMUSDT",
+  "TRXUSDT","EOSUSDT","THETAUSDT","AAVEUSDT","ETCUSDT","XTZUSDT","COMPUSDT","ZECUSDT","DASHUSDT","YFIUSDT",
+  "SNXUSDT","MKRUSDT","SUSHIUSDT","CRVUSDT","BALUSDT","RENUSDT","KSMUSDT","MANAUSDT","SANDUSDT","GALAUSDT",
+  "ENJUSDT","AXSUSDT","FLOWUSDT","CHZUSDT","ONEUSDT","HNTUSDT","ICPUSDT","NEARUSDT","GRTUSDT","ROSEUSDT",
+  "SKLUSDT","CTKUSDT","CELRUSDT","SXPUSDT","OMGUSDT","ANKRUSDT","CVCUSDT","IOSTUSDT","NKNUSDT","JSTUSDT",
+  "BANDUSDT","LRCUSDT","KAVAUSDT","RUNEUSDT","ZRXUSDT","REPUSDT","KNCUSDT","COTIUSDT","MASKUSDT","ALPHAUSDT",
+  "FTMUSDT","SRMUSDT","CVXUSDT","DYDXUSDT","ENSUSDT","GMTUSDT","APEUSDT","OPUSDT","ARBUSDT","BLURUSDT",
+  "WLDUSDT","PEPEUSDT","BONKUSDT","FLOKIUSDT","TIAUSDT","SEIUSDT","SUIUSDT","ORDIUSDT","MEMEUSDT","PIXELUSDT",
+  "ARKMUSDT","WIFUSDT","BOMEUSDT","EIGENUSDT","REZUSDT","BBUSDT","1000PEPEUSDT","1000FLOKIUSDT","NEIROUSDT"
+];
+
 const LOOKBACK_Y = 2;
 const TIMEFRAMES = ["1h", "4h"];
 const ALERT_THRESHOLD = 0.0;
@@ -266,6 +286,8 @@ let isScanning = false;
 let autoRefresh = false;
 let autoInterval = null;
 let countdownInterval = null;
+let ws = null;
+let candleBuffer = {};
 
 const statusEl = document.getElementById("status");
 const btnScan = document.getElementById("btnScan");
@@ -276,112 +298,46 @@ const statBull = document.getElementById("statBull");
 const statBear = document.getElementById("statBear");
 const refreshIndicator = document.getElementById("refreshIndicator");
 const countdownEl = document.getElementById("countdown");
+const errorBox = document.getElementById("errorBox");
+const errorText = document.getElementById("errorText");
 
-async function api(url, params = {}) {
-  const u = new URL(url, window.location.origin);
-  Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
-  const res = await fetch(u.toString(), { signal: AbortSignal.timeout(15000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+function showError(msg) {
+  errorText.textContent = msg;
+  errorBox.style.display = "block";
+  signalsEl.style.display = "none";
+  updateStatus("Error", "error");
 }
 
-async function getSymbols() {
-  const data = await api(`${BASE_URL}/fapi/v1/exchangeInfo`);
-  return data.symbols
-    .filter(s => s.quoteAsset === "USDT" && s.status === "TRADING" && s.contractType === "PERPETUAL")
-    .map(s => s.symbol);
+function hideError() {
+  errorBox.style.display = "none";
+  signalsEl.style.display = "flex";
 }
 
-async function getKlines(symbol, interval, limit = 10) {
-  const data = await api(`${BASE_URL}/fapi/v1/klines`, {
-    symbol,
-    interval,
-    limit,
-  });
-  return data.map(k => parseFloat(k[4]));
+function updateStatus(text, state) {
+  statusEl.textContent = text;
+  statusEl.className = "status " + state;
 }
 
-function computeChange(closes, y = LOOKBACK_Y) {
-  if (closes.length < y + 1) return null;
-  const ref = closes[closes.length - y - 1];
+let toastTimer;
+function showToast(title, sub) {
+  const toast = document.getElementById("toast");
+  const dot = document.getElementById("toastDot");
+  const txt = document.getElementById("toastText");
+  const subEl = document.getElementById("toastSub");
+  const first = allSignals[0];
+  dot.className = "toast-dot " + (first ? first.dir : "neutral");
+  txt.textContent = title;
+  subEl.textContent = sub;
+  toast.style.display = "flex";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.style.display = "none"; }, 4000);
+}
+
+function computeChange(closes) {
+  if (!closes || closes.length < LOOKBACK_Y + 1) return null;
+  const ref = closes[closes.length - LOOKBACK_Y - 1];
   if (ref <= 0) return null;
   return closes[closes.length - 1] / ref - 1;
-}
-
-async function scanSymbol(symbol) {
-  try {
-    const [c1h, c4h] = await Promise.all([
-      getKlines(symbol, "1h"),
-      getKlines(symbol, "4h"),
-    ]);
-    const ch1h = computeChange(c1h);
-    const ch4h = computeChange(c4h);
-    if (ch1h === null || ch4h === null) return null;
-
-    if (ch1h > ALERT_THRESHOLD && ch4h > ALERT_THRESHOLD) {
-      return { symbol, dir: "bull", ch1h, ch4h };
-    }
-    if (ch1h < -ALERT_THRESHOLD && ch4h < -ALERT_THRESHOLD) {
-      return { symbol, dir: "bear", ch1h, ch4h };
-    }
-    return null;
-  } catch (e) {
-    return null;
-  }
-}
-
-async function runScan() {
-  if (isScanning) return;
-  isScanning = true;
-  allSignals = [];
-  updateStatus("Fetching symbols...", "scanning");
-  btnScan.disabled = true;
-  btnScan.textContent = "Scanning...";
-
-  try {
-    const symbols = await getSymbols();
-    updateStatus(`Scanning ${symbols.length} pairs...`, "scanning");
-    statScanned.textContent = symbols.length;
-
-    let scanned = 0;
-    let bullCount = 0;
-    let bearCount = 0;
-    const batchSize = 30;
-
-    for (let i = 0; i < symbols.length; i += batchSize) {
-      const batch = symbols.slice(i, i + batchSize);
-      const results = await Promise.all(batch.map(s => scanSymbol(s)));
-      results.forEach(r => {
-        if (!r) return;
-        allSignals.push(r);
-        if (r.dir === "bull") bullCount++;
-        else bearCount++;
-      });
-      scanned += batch.length;
-      statScanned.textContent = scanned;
-      statBull.textContent = bullCount;
-      statBear.textContent = bearCount;
-      updateStatus(`Scanning ${scanned}/${symbols.length}...`, "scanning");
-    }
-
-    renderSignals();
-    updateStatus("Ready", "ready");
-
-    if (allSignals.length > 0) {
-      showToast(
-        allSignals[0].dir === "bull" ? "🟢 Bullish signals detected" : "🔴 Bearish signals detected",
-        `${allSignals.length} signal${allSignals.length > 1 ? "s" : ""} found`
-      );
-    }
-  } catch (e) {
-    console.error(e);
-    showError(e.message || "Network error. Make sure server is running.");
-    updateStatus("Error", "error");
-  } finally {
-    isScanning = false;
-    btnScan.disabled = false;
-    btnScan.textContent = "▶ Scan Now";
-  }
 }
 
 function renderSignals() {
@@ -393,7 +349,8 @@ function renderSignals() {
     signalsEl.innerHTML = `
       <div class="empty">
         <div class="empty-icon">📡</div>
-        <div>${allSignals.length === 0 ? "No signals at this time" : "No signals match filter"}</div>
+        <div>${allSignals.length === 0 ? "Waiting for signals..." : "No signals match filter"}</div>
+        <div style="font-size:11px;margin-top:8px;color:#8b98a9;">Keep scanner running</div>
       </div>`;
     return;
   }
@@ -418,37 +375,6 @@ function renderSignals() {
   `).join("");
 }
 
-function updateStatus(text, state) {
-  statusEl.textContent = text;
-  statusEl.className = "status " + state;
-}
-
-let toastTimer;
-
-function showError(msg) {
-  const box = document.getElementById("errorBox");
-  const txt = document.getElementById("errorText");
-  const empty = document.querySelector(".empty:not(#errorBox .empty)");
-  txt.textContent = msg || "Something went wrong";
-  box.style.display = "block";
-  if (empty) empty.parentElement.style.display = "none";
-  updateStatus("Error", "error");
-}
-
-function showToast(title, sub) {
-  const toast = document.getElementById("toast");
-  const dot = document.getElementById("toastDot");
-  const txt = document.getElementById("toastText");
-  const subEl = document.getElementById("toastSub");
-  const first = allSignals[0];
-  dot.className = "toast-dot " + (first ? first.dir : "neutral");
-  txt.textContent = title;
-  subEl.textContent = sub;
-  toast.style.display = "flex";
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.style.display = "none"; }, 4000);
-}
-
 function startAutoRefresh() {
   autoRefresh = true;
   btnAuto.textContent = "⏸ Auto: ON";
@@ -458,15 +384,15 @@ function startAutoRefresh() {
 
   let remaining = 60;
   countdownEl.textContent = remaining;
-
   countdownInterval = setInterval(() => {
     remaining--;
-    countdownEl.textContent = remaining;
-    if (remaining <= 0) remaining = 60;
+    countdownEl.textContent = remaining > 0 ? remaining : 60;
   }, 1000);
 
   autoInterval = setInterval(() => {
-    if (!isScanning) runScan();
+    if (!isScanning && ws && ws.readyState === WebSocket.OPEN) {
+      checkSignals();
+    }
     remaining = 60;
     countdownEl.textContent = remaining;
   }, 60000);
@@ -487,12 +413,8 @@ btnScan.addEventListener("click", () => {
 });
 
 btnAuto.addEventListener("click", () => {
-  if (autoRefresh) {
-    stopAutoRefresh();
-  } else {
-    startAutoRefresh();
-    runScan();
-  }
+  if (autoRefresh) stopAutoRefresh();
+  else { startAutoRefresh(); runScan(); }
 });
 
 document.querySelectorAll(".chip").forEach(chip => {
@@ -510,18 +432,127 @@ document.querySelectorAll(".chip").forEach(chip => {
   });
 });
 
-window.addEventListener("beforeinstallprompt", (e) => {
-  e.preventDefault();
-});
-
-if ("serviceWorker" in navigator) {
-  // PWA-ready structure; no SW registration needed for basic use
-}
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); });
 
 window.onerror = function(msg, url, line) {
-  showError("JS Error: " + msg + " (line " + line + ")");
+  showError("Error: " + msg);
   return true;
 };
+
+function checkSignals() {
+  const results = [];
+  let bullCount = 0, bearCount = 0;
+
+  SYMBOLS.forEach(symbol => {
+    const ch1h = computeChange(candleBuffer[symbol + "_1h"]);
+    const ch4h = computeChange(candleBuffer[symbol + "_4h"]);
+
+    if (ch1h === null || ch4h === null) return;
+
+    if (ch1h > ALERT_THRESHOLD && ch4h > ALERT_THRESHOLD) {
+      results.push({ symbol, dir: "bull", ch1h, ch4h });
+      bullCount++;
+    } else if (ch1h < -ALERT_THRESHOLD && ch4h < -ALERT_THRESHOLD) {
+      results.push({ symbol, dir: "bear", ch1h, ch4h });
+      bearCount++;
+    }
+  });
+
+  allSignals = results;
+  statScanned.textContent = SYMBOLS.length;
+  statBull.textContent = bullCount;
+  statBear.textContent = bearCount;
+
+  hideError();
+  renderSignals();
+  updateStatus("Live", "ready");
+
+  if (results.length > 0) {
+    showToast(
+      results[0].dir === "bull" ? "🟢 Bullish signals detected" : "🔴 Bearish signals detected",
+      results.length + " signal" + (results.length > 1 ? "s" : "") + " found"
+    );
+  }
+}
+
+function connectWS() {
+  updateStatus("Connecting...", "connecting");
+  hideError();
+
+  const streams = [];
+  SYMBOLS.forEach(s => {
+    streams.push(s.toLowerCase() + "@kline_1h");
+    streams.push(s.toLowerCase() + "@kline_4h");
+  });
+
+  const url = "wss://fstream.binance.com/ws/" + streams.join("/");
+  ws = new WebSocket(url);
+
+  ws.onopen = () => {
+    updateStatus("Listening...", "scanning");
+    SYMBOLS.forEach(s => {
+      candleBuffer[s + "_1h"] = [];
+      candleBuffer[s + "_4h"] = [];
+    });
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.k) {
+        const symbol = msg.s.toUpperCase();
+        const tf = msg.k.i;
+        const close = parseFloat(msg.k.c);
+        const key = symbol + "_" + tf;
+
+        if (!candleBuffer[key]) candleBuffer[key] = [];
+
+        candleBuffer[key].push(close);
+        if (candleBuffer[key].length > LOOKBACK_Y + 1) {
+          candleBuffer[key].shift();
+        }
+
+        checkSignals();
+      }
+    } catch (e) {
+      console.error("WS error:", e);
+    }
+  };
+
+  ws.onerror = () => {
+    showError("Connection error. Check internet.");
+    updateStatus("Error", "error");
+  };
+
+  ws.onclose = () => {
+    updateStatus("Reconnecting...", "error");
+    setTimeout(connectWS, 3000);
+  };
+}
+
+function runScan() {
+  if (isScanning) return;
+  isScanning = true;
+  allSignals = [];
+  hideError();
+  updateStatus("Starting...", "scanning");
+  btnScan.disabled = true;
+  btnScan.textContent = "Scanning...";
+
+  try {
+    connectWS();
+    setTimeout(() => {
+      isScanning = false;
+      btnScan.disabled = false;
+      btnScan.textContent = "▶ Start Scanner";
+    }, 5000);
+  } catch (e) {
+    showError("Failed to start: " + (e.message || "Unknown error"));
+    isScanning = false;
+    btnScan.disabled = false;
+    btnScan.textContent = "▶ Start Scanner";
+  }
+}
 </script>
 </body>
 </html>
