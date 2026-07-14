@@ -1,14 +1,13 @@
 {
-  "name": "futures-scanner",
+  "name": "futures-signal-bot",
   "version": "1.0.0",
-  "description": "Binance crypto futures signal scanner",
-  "main": "server.js",
+  "description": "Binance futures signal Telegram bot",
+  "main": "bot.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js"
+    "start": "node bot.js"
   },
   "dependencies": {
-    "express": "^5.2.1"
+    "node-telegram-bot-api": "^0.66.0",
+    "ws": "^8.16.0"
   }
-}
 }
